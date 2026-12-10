@@ -189,7 +189,7 @@ function webLoc(p){const c=p.coords,t=p.timestamp||Date.now();let v=c.speed;
 let geoWatch=null;function geoStart(){if(!navigator.geolocation)return;try{if(geoWatch!=null)navigator.geolocation.clearWatch(geoWatch);geoWatch=navigator.geolocation.watchPosition(p=>{loc.geoErr=0;webLoc(p);},e=>{loc.geoErr=e&&e.code||2;},{enableHighAccuracy:true,maximumAge:0,timeout:15000});}catch(e){}}
 geoStart();
 const bootT=Date.now();
-const APPV='1.0';const WEBAPP=!window.Native&&/^https?:$/.test(location.protocol);
+const APPV='1.1';const WEBAPP=!window.Native&&/^https?:$/.test(location.protocol);
 if(WEBAPP){
   if('serviceWorker' in navigator)try{navigator.serviceWorker.register('sw.js');}catch(e){}
   let wl=null;const wake=async()=>{try{if(navigator.wakeLock&&document.visibilityState==='visible'&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null;});}}catch(e){}};
@@ -1898,30 +1898,42 @@ function pnCorners(walk,lat0,lon0){const [kx,ky]=pnK(lat0);const P=walk.pts.map(
     const [ax,ay]=X[ap];notes.push({kind,dir,grade,mods,ang:A,R,ent,ex,apS:S[ap],apex:[lat0+ay/ky,lon0+ax/kx],vC,fork:walk.fork!=null&&ent>walk.fork});}
   const at=sv=>{const q=X[Math.max(0,Math.min(n-1,Math.round(sv/STEP)))];return [lat0+q[1]/ky,lon0+q[0]/kx];};
   for(const sp of walk.spans)notes.push({kind:'rb',dir:sp.turn<-40?'L':sp.turn>40?'R':'S',grade:0,mods:[],ang:Math.abs(sp.turn),R:15,ent:sp.s,ex:sp.e,apS:(sp.s+sp.e)/2,apex:at(sp.s),vC:35,exit:sp.exit,fork:walk.fork!=null&&sp.s>walk.fork});
+  for(const m of (walk.jn||[])){const dir=m.turn<0?'L':'R';const c=notes.find(q=>q.kind!=='rb'&&q.dir===dir&&m.s>=q.ent-15&&m.s<=q.ex+15);
+    if(c&&m.type==='turn'){c.jn=true;c.street=m.name;continue;}
+    if(m.type==='keep'||m.type==='turn')notes.push({kind:m.type,dir,grade:0,mods:[],ang:Math.abs(m.turn),R:m.type==='turn'?15:200,ent:m.s-4,ex:m.s+4,apS:m.s,apex:at(Math.max(0,m.s)),vC:m.type==='turn'?30:70,street:m.name});}
   notes.sort((a,b)=>a.ent-b.ent);
   for(let i=0;i<notes.length;i++){const nx=notes[i+1];notes[i].gap=nx?nx.ent-notes[i].ex:null;}
   return {notes,P};}
 /* text: short for the screen, words for the voice */
 const PN_WORD={L:'left',R:'right',S:'straight'};
-function pnShort(n){if(n.kind==='rb')return 'RB '+(n.dir==='S'?'↑':n.dir==='L'?'←':'→');return n.dir+(n.kind==='hp'?' HP':n.kind==='sq'?' SQ':n.kind==='kink'?' KINK':n.grade);}
-function pnSpeak(n){if(n.kind==='rb')return 'roundabout'+(n.dir==='S'?', straight over':', exit '+PN_WORD[n.dir]);const w=PN_WORD[n.dir];
+function pnShort(n){if(n.kind==='rb')return 'RB '+(n.exit&&NAV.on?n.exit:(n.dir==='S'?'↑':n.dir==='L'?'←':'→'));if(n.kind==='keep')return 'KEEP '+n.dir;if(n.kind==='turn')return 'TURN '+n.dir;if(n.jn)return 'J·'+n.dir+(n.kind==='hp'?' HP':n.kind==='sq'?' SQ':n.kind==='kink'?' KINK':n.grade);return n.dir+(n.kind==='hp'?' HP':n.kind==='sq'?' SQ':n.kind==='kink'?' KINK':n.grade);}
+function pnSpeak(n){if(n.kind==='rb')return NAV.on&&n.exit?'roundabout, '+(NAV_ORD[n.exit]||n.exit)+' exit':'roundabout'+(n.dir==='S'?', straight over':', exit '+PN_WORD[n.dir]);const w=PN_WORD[n.dir];
+  if(n.kind==='keep')return 'keep '+w;if(n.kind==='turn')return 'turn '+w;if(n.jn)return 'junction, '+(n.kind==='hp'?'hairpin '+w:n.kind==='sq'?'square '+w:w+' '+n.grade);
   const core=n.kind==='hp'?'hairpin '+w:n.kind==='sq'?'square '+w:n.kind==='kink'?'kink '+w:w+' '+n.grade;return core+(n.mods.length?' '+n.mods.join(' ').toLowerCase():'');}
 function pnLink(gap){return gap==null?'':gap<20?'into':gap<45?'and':String(pnDistCall(gap));}
 /* main: called 4x a second */
 function pnTick(){const now=Date.now();const fresh=now-loc.time<5000;
-  if(!fresh){PN.ok=false;PN.why='WAITING FOR GPS';PN.notes=[];return;}
-  if(!roads||!roads.ways||!roads.ways.length){PN.ok=false;PN.why=OFF.pending&&OFF.pending.size?'LOADING STAGE MAP':'NO ROAD MAP HERE';PN.notes=[];return;}
-  if(loc.time===PN.t0&&PN.r===roads)return;   /* same fix, same map: keep, faces extrapolate */
+  if(!fresh){PN.ok=false;PN.why=NAV.on?'ROUTE SET · WAITING FOR GPS':'WAITING FOR GPS';PN.notes=[];return;}
+  if(NAV.busy&&!NAV.pts){PN.ok=false;PN.why=NAV.msg||'ROUTING';PN.notes=[];return;}
+  const navOn=NAV.on&&NAV.pts;
+  if(!navOn&&(!roads||!roads.ways||!roads.ways.length)){PN.ok=false;PN.why=OFF.pending&&OFF.pending.size?'LOADING STAGE MAP':'NO ROAD MAP HERE';PN.notes=[];return;}
+  if(loc.time===PN.t0&&(navOn||PN.r===roads))return;   /* same fix, same map: keep, faces extrapolate */
   if(PN.olat!=null){const m=Geo.dist(PN.olat,PN.olon,loc.lat,loc.lon);if(m<400)PN.odo+=m;}PN.olat=loc.lat;PN.olon=loc.lon;
-  pnIndex(roads);const hdg=loc.speedMs>1.5?loc.bearing:(PN.cur?(PN.brg):loc.bearing);
-  const st=pnStart(roads,loc.lat,loc.lon,hdg);
-  if(!st){PN.ok=false;PN.why='OFF STAGE · NO ROAD UNDER YOU';PN.notes=[];PN.path=[];PN.t0=loc.time;return;}
-  if(pnRing(st.w)){PN.ok=false;PN.why='IN THE ROUNDABOUT';PN.notes=[];PN.path=[];PN.t0=loc.time;return;}
-  const v=Math.max(0,loc.speedMs);const look=Math.min(1100,Math.max(450,v*16));
-  const wk=pnWalk(st,look);const res=pnCorners(wk,st.p[0],st.p[1]);
-  const b=wk.pts.length>2?Geo.bearing(wk.pts[0][0],wk.pts[0][1],wk.pts[Math.min(2,wk.pts.length-1)][0],wk.pts[Math.min(2,wk.pts.length-1)][1]):(hdg||0);
-  PN.ahead=wk.ids;PN.prev=PN.notes;PN.ok=true;PN.why='';PN.notes=res.notes.filter(n=>n.ex>-5);PN.path=res.P;PN.cum=[0];for(let i=1;i<res.P.length;i++)PN.cum.push(PN.cum[i-1]+Math.hypot(res.P[i][0]-res.P[i-1][0],res.P[i][1]-res.P[i-1][1]));PN.brg=(st.dir>0?Geo.bearing(st.w.g[st.k][0],st.w.g[st.k][1],st.w.g[st.k+1][0],st.w.g[st.k+1][1]):Geo.bearing(st.w.g[st.k+1][0],st.w.g[st.k+1][1],st.w.g[st.k][0],st.w.g[st.k][1]));
-  PN.t0=loc.time;PN.v0=v;PN.road=st.w.name||st.w.ref||null;PN.cl=st.w.cl;PN.end=wk.len<look-30?wk.len:null;PN.fork=wk.fork;PN.lat0=st.p[0];PN.lon0=st.p[1];
+  const v=Math.max(0,loc.speedMs);const look=Math.min(1100,Math.max(450,v*16));let wk,lat0,lon0,brg,road,cl;
+  if(navOn){const pr=navProgress(loc.lat,loc.lon);PN.t0=loc.time;
+    if(!pr||pr.d>45){NAV.off++;PN.ok=false;PN.why='OFF ROUTE · REROUTING';PN.notes=[];PN.path=[];
+      if(NAV.off>=3&&!NAV.busy&&now-NAV.lastRe>8000){NAV.lastRe=now;NAV.off=0;pnSay('rerouting');navRoute(loc.lat,loc.lon,loc.bearing,NAV.dest).then(ok=>{if(!ok)say(NAV.msg);});}return;}
+    NAV.off=0;NAV.idx=pr.i;NAV.prog=pr.s;
+    if(NAV.total-pr.s<30){pnSay('Finish. You have arrived');flash('FINISH · ARRIVED');navStop();PN.ok=false;PN.why='ARRIVED · '+NAV.name.split(',')[0].toUpperCase();PN.notes=[];return;}
+    wk=navWalk(pr,look);lat0=pr.p[0];lon0=pr.p[1];const a=NAV.pts[pr.i],b2=NAV.pts[pr.i+1];brg=Geo.bearing(a[0],a[1],b2[0],b2[1]);const w=NAV.ws[pr.i+1];road=w&&(w.name||w.ref);cl=w&&w.cl;}
+  else{pnIndex(roads);const hdg=loc.speedMs>1.5?loc.bearing:(PN.cur?(PN.brg):loc.bearing);
+    const st=pnStart(roads,loc.lat,loc.lon,hdg);
+    if(!st){PN.ok=false;PN.why='OFF STAGE · NO ROAD UNDER YOU';PN.notes=[];PN.path=[];PN.t0=loc.time;return;}
+    if(pnRing(st.w)){PN.ok=false;PN.why='IN THE ROUNDABOUT';PN.notes=[];PN.path=[];PN.t0=loc.time;return;}
+    wk=pnWalk(st,look);lat0=st.p[0];lon0=st.p[1];brg=st.dir>0?Geo.bearing(st.w.g[st.k][0],st.w.g[st.k][1],st.w.g[st.k+1][0],st.w.g[st.k+1][1]):Geo.bearing(st.w.g[st.k+1][0],st.w.g[st.k+1][1],st.w.g[st.k][0],st.w.g[st.k][1]);road=st.w.name||st.w.ref;cl=st.w.cl;}
+  const res=pnCorners(wk,lat0,lon0);
+  PN.ahead=wk.ids;PN.prev=PN.notes;PN.ok=true;PN.why='';PN.notes=res.notes.filter(n=>n.ex>-5);PN.path=res.P;PN.cum=[0];for(let i=1;i<res.P.length;i++)PN.cum.push(PN.cum[i-1]+Math.hypot(res.P[i][0]-res.P[i-1][0],res.P[i][1]-res.P[i-1][1]));
+  PN.brg=brg;PN.t0=loc.time;PN.v0=v;PN.road=road||null;PN.cl=cl;PN.end=wk.len<look-30?wk.len:null;PN.fork=wk.fork;PN.lat0=lat0;PN.lon0=lon0;
   pnCall(v,now);}
 /* how far the car has gone since the fix the notes were built from */
 function pnMoved(){return PN.t0?Math.min(40,PN.v0*(Date.now()-PN.t0)/1000):0;}
@@ -1936,29 +1948,111 @@ function pnCall(v,now){if(!settings.pnVoice||v<2.5)return;const lead=Math.max(90
   while(chain<3){const nx=ns[k+1];if(!nx||cur.gap==null)break;const l=pnLink(cur.gap);
     if(l==='into'||l==='and'){txt+=', '+l+' '+pnSpeak(nx);pnMark(nx);cur=nx;k++;chain++;continue;}
     if(settings.pnDist!==false)txt+=', '+l;break;}
-  const over=first.kind!=='kink'&&first.kind!=='rb'&&v*3.6>first.vC+15&&first.ent<(v*v-(first.vC/3.6)**2)/(2*4)+60;
+  const over=!['kink','rb','keep','turn'].includes(first.kind)&&v*3.6>first.vC+15&&first.ent<(v*v-(first.vC/3.6)**2)/(2*4)+60;
   if(over)txt='caution, '+txt;
-  if(first.fork)txt+=', if you stay on this road';
+  if(first.fork&&!NAV.on)txt+=', if you stay on this road';
   pnSay(txt);PN.lastSay=now;PN.lastTxt=txt;}
 function pnSay(text){if(window.CarNative){try{CarNative.speak(String(text));}catch(e){}return;}
   try{if(!window.speechSynthesis)return;const u=new SpeechSynthesisUtterance(text);u.lang='en-GB';u.rate=settings.pnRate||1.12;u.pitch=0.95;speechSynthesis.speak(u);}catch(e){}}
 
+/* ============================================================ NAV: route to a destination on the built-in UAE map (works with no signal), co-driver calls follow the route */
+const NAV={on:false,busy:false,dest:null,name:'',pts:null,cum:null,tim:null,man:[],idx:0,off:0,tiles:new Map(),want:new Set(),results:[],q:'',msg:'',saved:LS.get('navSaved',{}),recent:LS.get('navRecent',[]),lastRe:0,total:0};
+const NAV_SPD={motorway:1,trunk:1,primary:0.9,secondary:0.85,tertiary:0.8,unclassified:0.7,residential:0.6,living_street:0.4,service:0.45,motorway_link:0.8,trunk_link:0.8,primary_link:0.75,secondary_link:0.7,tertiary_link:0.65};
+{const _RT=window.RT;window.RT=function(k,o){_RT(k,o);if(NAV.want.has(k)&&OFF.tiles.has(k))NAV.tiles.set(k,OFF.tiles.get(k));};}
+function navTileKeys(a,b){const c=OFF.cell;const x0=Math.floor(Math.min(a[1],b[1])/c)-1,x1=Math.floor(Math.max(a[1],b[1])/c)+1,y0=Math.floor(Math.min(a[0],b[0])/c)-1,y1=Math.floor(Math.max(a[0],b[0])/c)+1;const out=[];
+  for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){const k=x+'_'+y;if(OFF.idx&&OFF.idx.has(k))out.push(k);}return out;}
+function navLoadOne(k){return new Promise(res=>{if(NAV.tiles.has(k))return res(true);if(OFF.tiles.has(k)){NAV.tiles.set(k,OFF.tiles.get(k));return res(true);}
+  const e=document.createElement('script');e.src='../radar/data/roads/t_'+k+'.js';e.onload=()=>{e.remove();res(NAV.tiles.has(k));};e.onerror=()=>{e.remove();res(false);};document.head.appendChild(e);});}
+async function navLoad(keys){NAV.want=new Set(keys);for(const k of Array.from(NAV.tiles.keys()))if(!NAV.want.has(k))NAV.tiles.delete(k);
+  for(let i=0;i<keys.length;i+=24){await Promise.all(keys.slice(i,i+24).map(navLoadOne));NAV.msg='LOADING MAP '+Math.min(keys.length,i+24)+'/'+keys.length;}}
+/* road graph from the loaded tiles */
+function navGraph(){const id=new Map(),P=[],adj=[];const seen=new Set();const node=p=>{const k=p[0]+','+p[1];let i=id.get(k);if(i==null){i=P.length;id.set(k,i);P.push(p);adj.push([]);}return i;};
+  for(const ways of NAV.tiles.values())for(const w of ways){if(seen.has(w.id))continue;seen.add(w.id);const sp=Math.max(20,w.ms||40)/3.6*(NAV_SPD[w.cl]||0.6);
+    let a=node(w.g[0]);for(let i=1;i<w.g.length;i++){const b=node(w.g[i]);if(a===b)continue;const L=Geo.dist(P[a][0],P[a][1],P[b][0],P[b][1]);adj[a].push([b,L/sp,w,L]);if(!w.ow)adj[b].push([a,L/sp,w,L]);a=b;}}
+  return {id,P,adj};}
+function navNearest(G,lat,lon,hdg){let best=-1,bd=1e9;for(let i=0;i<G.P.length;i++){const p=G.P[i];if(Math.abs(p[0]-lat)>0.006||Math.abs(p[1]-lon)>0.006)continue;if(!G.adj[i].length)continue;
+    let d=Geo.dist(lat,lon,p[0],p[1]);if(hdg!=null&&d>8&&Geo.angleDiff(hdg,Geo.bearing(lat,lon,p[0],p[1]))>100)d+=120;if(d<bd){bd=d;best=i;}}return bd<600?best:-1;}
+/* A* on travel time */
+function navAstar(G,s,t){const n=G.P.length,g=new Float64Array(n).fill(Infinity),from=new Int32Array(n).fill(-1),fw=new Array(n),done=new Uint8Array(n);const T=G.P[t];const h=i=>Geo.dist(G.P[i][0],G.P[i][1],T[0],T[1])/(130/3.6);
+  const H=[];const push=(i,f)=>{H.push([f,i]);let k=H.length-1;while(k>0){const p=(k-1)>>1;if(H[p][0]<=H[k][0])break;[H[p],H[k]]=[H[k],H[p]];k=p;}};
+  const pop=()=>{const top=H[0],last=H.pop();if(H.length){H[0]=last;let k=0;for(;;){const l=2*k+1,r=l+1;let m=k;if(l<H.length&&H[l][0]<H[m][0])m=l;if(r<H.length&&H[r][0]<H[m][0])m=r;if(m===k)break;[H[m],H[k]]=[H[k],H[m]];k=m;}}return top;};
+  g[s]=0;push(s,h(s));let it=0;while(H.length&&it++<2e6){const [,u]=pop();if(done[u])continue;done[u]=1;if(u===t)break;
+    for(const [v,c,w] of G.adj[u]){const ng=g[u]+c;if(ng<g[v]){g[v]=ng;from[v]=u;fw[v]=w;push(v,ng+h(v));}}}
+  if(!isFinite(g[t]))return null;const ns=[],ws=[];for(let v=t;v!==-1;v=from[v]){ns.push(v);ws.push(fw[v]);}ns.reverse();ws.reverse();return {ns,ws,time:g[t]};}
+/* manoeuvres along the route: roundabouts (with exit number) and junction turns / forks */
+function navManeuvers(G,ns,ws,cum){const man=[];const deg=i=>{const s=new Set(G.adj[i].map(e=>e[0]));for(let j=0;j<G.P.length&&false;j++);return s;};
+  const inR=new Map();for(let i=0;i<G.P.length;i++)for(const e of G.adj[i]){if(!inR.has(e[0]))inR.set(e[0],new Set());inR.get(e[0]).add(i);}
+  const nb=i=>{const s=new Set(G.adj[i].map(e=>e[0]));const r=inR.get(i);if(r)for(const x of r)s.add(x);return s;};
+  const brgAt=(k,dir)=>{let j=k,L=0;while(j+dir>=0&&j+dir<ns.length&&L<20){L+=Geo.dist(G.P[ns[j]][0],G.P[ns[j]][1],G.P[ns[j+dir]][0],G.P[ns[j+dir]][1]);j+=dir;}const a=G.P[ns[k]],b=G.P[ns[j]];return j===k?null:dir>0?Geo.bearing(a[0],a[1],b[0],b[1]):Geo.bearing(b[0],b[1],a[0],a[1]);};
+  const ring=w=>w&&pnRing(w);
+  for(let k=1;k<ns.length-1;k++){const wIn=ws[k],wOut=ws[k+1];
+    if(ring(wOut)&&!ring(wIn)){let e=k+1;while(e<ns.length-1&&ring(ws[e+1]))e++;let ex=0;for(let j=k+1;j<=e;j++){const others=[...nb(ns[j])].filter(x=>x!==ns[j-1]&&x!==ns[j+1]);if(others.some(o=>{const ed=G.adj[ns[j]].find(q=>q[0]===o);return ed&&!ring(ed[2]);}))ex++;}
+      const bi=brgAt(k,-1),bo=brgAt(e,1);man.push({type:'rb',s:cum[k],e:cum[e],exit:Math.max(1,ex),turn:bi!=null&&bo!=null?pnWrap(bo-bi):0});k=e;continue;}
+    if(ring(wIn))continue;const nbs=nb(ns[k]);if(nbs.size<3)continue;const bi=brgAt(k,-1),bo=brgAt(k,1);if(bi==null||bo==null)continue;const turn=pnWrap(bo-bi);
+    const alts=G.adj[ns[k]].filter(q=>q[0]!==ns[k+1]&&q[0]!==ns[k-1]).map(q=>{const p=G.P[ns[k]],o=G.P[q[0]];return pnWrap(Geo.bearing(p[0],p[1],o[0],o[1])-bi);}).filter(a=>Math.abs(a)<150);
+    if(!alts.length)continue;
+    if(wIn&&wOut&&(wIn===wOut||((wIn.name||wIn.ref)&&pnSame(wIn,wOut))))continue;   /* still on the same road: bends are called as corners, side roads ignored */
+    if(Math.abs(turn)>=35)man.push({type:'turn',s:cum[k],turn,name:wOut&&(wOut.name||wOut.ref)});
+    else{const near=alts.filter(a=>Math.abs(a-turn)<50);if(near.length)man.push({type:'keep',s:cum[k],turn:near[0]>turn?-1:1,name:wOut&&(wOut.name||wOut.ref)});}}
+  return man;}
+async function navRoute(lat,lon,hdg,dest){NAV.busy=true;NAV.msg='LOADING MAP';try{
+  if(!OFF.idx){NAV.msg='MAP NOT LOADED YET';return false;}const keys=navTileKeys([lat,lon],dest);if(keys.length>700){NAV.msg='TOO FAR FOR THE BUILT-IN MAP';return false;}
+  await navLoad(keys);NAV.msg='ROUTING';await new Promise(r=>setTimeout(r,0));const G=navGraph();const s=navNearest(G,lat,lon,hdg),t=navNearest(G,dest[0],dest[1],null);
+  if(s<0){NAV.msg='NO ROAD NEAR YOU';return false;}if(t<0){NAV.msg='NO ROAD NEAR THE DESTINATION';return false;}
+  const r=navAstar(G,s,t);if(!r){NAV.msg='NO ROUTE FOUND';return false;}
+  const pts=r.ns.map(i=>G.P[i]);const cum=[0];for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+Geo.dist(pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1]));
+  const tim=[0];for(let i=1;i<r.ns.length;i++){const e=G.adj[r.ns[i-1]].find(q=>q[0]===r.ns[i]);tim.push(tim[i-1]+(e?e[1]:0));}
+  pnIndex(roads&&roads.ways?roads:{ways:[]});const ows=PN.r;PN.r={ways:[].concat(...NAV.tiles.values())};PN.nodes=null;pnIndex(PN.r);   /* ring detection needs the full graph */
+  const man=navManeuvers(G,r.ns,r.ws,cum);PN.r=null;PN.nodes=null;
+  Object.assign(NAV,{pts,cum,tim,man,ws:r.ws,idx:0,off:0,total:cum[cum.length-1],on:true,arrived:false,msg:''});PN.called=[];PN.t0=0;return true;}
+  catch(e){NAV.msg='ROUTE ERROR';return false;}finally{NAV.busy=false;}}
+/* where you are on the route; null = off it */
+function navProgress(lat,lon){const [kx,ky]=pnK(lat);let best=null,bd=1e9;const a0=Math.max(0,NAV.idx-5),a1=Math.min(NAV.pts.length-1,NAV.idx+400);
+  for(let i=a0;i<a1;i++){const a=NAV.pts[i],b=NAV.pts[i+1];const ax=(a[1]-lon)*kx,ay=(a[0]-lat)*ky,bx=(b[1]-lon)*kx,by=(b[0]-lat)*ky,vx=bx-ax,vy=by-ay,L2=vx*vx+vy*vy;let t=L2>0?-(ax*vx+ay*vy)/L2:0;t=Math.max(0,Math.min(1,t));const d=Math.hypot(ax+vx*t,ay+vy*t);
+    if(d<bd-0.5){bd=d;best={i,t,d,s:NAV.cum[i]+(NAV.cum[i+1]-NAV.cum[i])*t,p:[lat+(ay+vy*t)/ky,lon+(ax+vx*t)/kx]};}}return best;}
+/* the stretch of route ahead, in the same shape pnWalk returns, plus junction calls */
+function navWalk(pr,look){const pts=[pr.p];let j=pr.i+1;while(j<NAV.pts.length&&NAV.cum[j]-pr.s<look){pts.push(NAV.pts[j]);j++;}if(j<NAV.pts.length)pts.push(NAV.pts[j]);
+  const spans=[],jn=[];for(const m of NAV.man){const s=m.s-pr.s;if(s<-30||s>look)continue;if(m.type==='rb')spans.push({type:'rb',s,e:m.e-pr.s,turn:m.turn,exit:m.exit});else jn.push(Object.assign({},m,{s}));}
+  return {pts,spans,len:Math.min(look,NAV.total-pr.s),fork:null,ids:new Set(),jn,nav:true};}
+const NAV_ORD=['','first','second','third','fourth','fifth','sixth'];
+async function navGo(dest,name){if(!state||!state.gps&&!loc.time){say('Waiting for GPS…');}NAV.dest=dest;NAV.name=name||'DESTINATION';
+  NAV.recent=[{lat:dest[0],lon:dest[1],name:NAV.name}].concat(NAV.recent.filter(r=>Geo.dist(r.lat,r.lon,dest[0],dest[1])>80)).slice(0,6);LS.set('navRecent',NAV.recent);
+  flash('ROUTING…');const ok=await navRoute(loc.lat,loc.lon,loc.bearing,dest);
+  if(ok){const km=(NAV.total/1000).toFixed(1);flash('ROUTE · '+km+' KM');pnSay('Route set, '+km+' kilometres to '+NAV.name.split(',')[0]);}else{flash(NAV.msg);say(NAV.msg);}if(menu.style.display==='block')renderMenu();}
+function navStop(){NAV.on=false;NAV.pts=null;NAV.man=[];NAV.msg='';PN.t0=0;}
+function navRemain(){if(!NAV.on||!NAV.pts)return null;const s=NAV.prog||0;const i=Math.max(0,Math.min(NAV.tim.length-1,NAV.idx));return {m:Math.max(0,NAV.total-s),sec:Math.max(0,NAV.tim[NAV.tim.length-1]-NAV.tim[i])};}
+/* destination box: coordinates, a Google/Apple Maps link with coordinates in it, a saved place, or a place name (search needs internet) */
+function navParse(q){q=(q||'').trim();let m=q.match(/(-?\d{1,2}\.\d{3,})\s*[, ]\s*(-?\d{1,3}\.\d{3,})/);if(m)return [+m[1],+m[2]];
+  m=q.match(/[@=](-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);if(m)return [+m[1],+m[2]];m=q.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);if(m)return [+m[1],+m[2]];return null;}
+async function navSearch(q){NAV.q=q;const c=navParse(q);if(c){navGo(c,'PIN '+c[0].toFixed(4)+', '+c[1].toFixed(4));closeMenu();return;}
+  if(/goo\.gl|maps\.app/.test(q)){NAV.msg='SHORT MAPS LINKS HIDE THE COORDINATES — OPEN THE LINK, TAP THE PIN, COPY THE NUMBERS (25.xx, 55.xx) AND PASTE THOSE';renderMenu();return;}
+  NAV.msg='SEARCHING…';NAV.results=[];renderMenu();
+  try{const vb='51.5,26.2,56.5,22.5';const near=loc.time?`&lat=${loc.lat}&lon=${loc.lon}`:'';const r=await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ae&limit=6&accept-language=en&viewbox=${vb}${near}&q=${encodeURIComponent(q)}`);
+    const j=await r.json();NAV.results=j.map(x=>({lat:+x.lat,lon:+x.lon,name:x.display_name}));
+    if(loc.time)NAV.results.sort((a,b)=>Geo.dist(loc.lat,loc.lon,a.lat,a.lon)-Geo.dist(loc.lat,loc.lon,b.lat,b.lon));NAV.msg=NAV.results.length?'':'NOTHING FOUND';}
+  catch(e){NAV.msg='SEARCH NEEDS INTERNET — PASTE COORDINATES INSTEAD (25.xx, 55.xx)';}renderMenu();}
+window.navSearch=navSearch;window.navStop=()=>{navStop();flash('NAV OFF');renderMenu();};
+window.navPick=i=>{const r=NAV.results[i]||NAV.recent[i-100];if(!r)return;closeMenu();navGo([r.lat,r.lon],r.name);};
+window.navSave=k=>{if(!loc.time){say('No GPS fix');return;}NAV.saved[k]={lat:loc.lat,lon:loc.lon};LS.set('navSaved',NAV.saved);flash(k.toUpperCase()+' SAVED HERE');renderMenu();};
+window.navSaved=k=>{const p=NAV.saved[k];if(!p)return;closeMenu();navGo([p.lat,p.lon],k.toUpperCase());};
+
 /* ============================================================ RALLY faces (400×360, black OLED, same helpers as Radar) */
 const RY={amb:'#FFB224',red:'#FF3B3B',grn:'#3DF58C',wht:'#fff',g:'#8a8a8a',dk:'#1c1c1c'};
 const PN_TURN={1:128,2:106,3:86,4:66,5:46,6:28};
-function pnSev(n){return !n?9:n.kind==='rb'?3:n.kind==='hp'?0:n.kind==='sq'?1:n.kind==='kink'?7:n.grade;}
+function pnSev(n){return !n?9:n.kind==='keep'?6:n.kind==='turn'?3:n.kind==='rb'?3:n.kind==='hp'?0:n.kind==='sq'?1:n.kind==='kink'?7:n.grade;}
 function pnCol(n){if(!n)return RY.grn;if(n.caution)return RY.red;if(n.kind==='rb')return RY.wht;const s=pnSev(n);return s<=2?RY.red:s<=4?RY.amb:RY.grn;}
 /* notes as the face sees them right now: distances moved on since the fix */
-function pnView(){const mv=pnMoved(),v=Math.max(0,A.spd/3.6);return PN.notes.map(n=>{const d=n.ent-mv;const bd=(v*v-(n.vC/3.6)**2)/(2*4)+60;return Object.assign({},n,{d,de:n.ex-mv,caution:n.kind!=='kink'&&n.kind!=='rb'&&A.spd>n.vC+15&&d<bd});}).filter(n=>n.de>-3);}
+function pnView(){const mv=pnMoved(),v=Math.max(0,A.spd/3.6);return PN.notes.map(n=>{const d=n.ent-mv;const bd=(v*v-(n.vC/3.6)**2)/(2*4)+60;return Object.assign({},n,{d,de:n.ex-mv,caution:!['kink','rb','keep','turn'].includes(n.kind)&&A.spd>n.vC+15&&d<bd});}).filter(n=>n.de>-3);}
 function pnLead(){return Math.max(90,Math.max(0,A.spd/3.6)*(settings.pnLead||7));}
 const pnMod=n=>n.mods.join(' · ');
-const pnBig=n=>n.kind==='rb'?'RB':n.kind==='hp'?'HP':n.kind==='sq'?'SQ':n.kind==='kink'?'K':String(n.grade);
+const pnBig=n=>n.kind==='rb'?(NAV.on&&n.exit?'R'+n.exit:'RB'):n.kind==='keep'?'KP':n.kind==='turn'?'T':n.kind==='hp'?'HP':n.kind==='sq'?'SQ':n.kind==='kink'?'K':String(n.grade);
 const pnLinkTxt=g=>g==null?'':g<20?'INTO':g<45?'AND':String(pnDistCall(g));
 /* the pace-note arrow: stem, then a bend as tight as the grade, arrowhead. Fitted into a box of size sz centred on cx,cy */
 function pnArrow(n,cx,cy,sz,col,sw){const sg=n.dir==='L'?-1:1;
   if(n.kind==='rb'){const r=sz*0.2,oy=cy-sz*0.08;const ex=n.dir==='S'?0:n.dir==='L'?-90:90;const ea=rad(ex);const ox=cx+Math.sin(ea)*r,oyy=oy-Math.cos(ea)*r;const tx=cx+Math.sin(ea)*sz*0.46,ty=oy-Math.cos(ea)*sz*0.46;
     const hd=`M${tx+Math.sin(ea)*sw*0.9} ${ty-Math.cos(ea)*sw*0.9}L${tx+Math.cos(ea)*sw*1.2} ${ty+Math.sin(ea)*sw*1.2}L${tx-Math.cos(ea)*sw*1.2} ${ty-Math.sin(ea)*sw*1.2}Z`;
     return `<circle cx="${cx}" cy="${oy}" r="${r}" fill="none" stroke="${col}" stroke-width="${sw*0.7}"/><path d="M${cx} ${cy+sz*0.46}V${oy+r}" stroke="${col}" stroke-width="${sw}" stroke-linecap="round"/><path d="M${ox} ${oyy}L${tx} ${ty}" stroke="${col}" stroke-width="${sw}" stroke-linecap="round"/><path d="${hd}" fill="${col}"/>`;}
+  if(n.kind==='keep')n=Object.assign({},n,{kind:'kink'});if(n.kind==='turn')n=Object.assign({},n,{kind:'sq'});
   const turn=n.kind==='hp'?180:n.kind==='sq'?90:n.kind==='kink'?20:(PN_TURN[n.grade]||40);const r=n.kind==='sq'?0.05:n.kind==='hp'?0.42:1.0-Math.min(0.75,turn/180);
   const pts=[[0,0],[0,-1.0]];let x=0,y=-1.0,h=0;const steps=Math.max(4,Math.round(turn/6)),da=turn/steps,ds=r*rad(da);
   for(let i=0;i<steps;i++){h+=da*sg;x+=Math.sin(rad(h))*ds;y-=Math.cos(rad(h))*ds;pts.push([x,y]);}
@@ -1974,13 +2068,14 @@ function pnArrow(n,cx,cy,sz,col,sw){const sg=n.dir==='L'?-1:1;
 function pnIdle(f,t){const W=RY.wht,G=RY.g;let o=`<g transform="translate(200 214) scale(0.36)" opacity=".5">${jeepTop(W,0)}</g>`;
   o+=T(PN.why||'NO NOTES',200,86,15,RY.amb,f,{w:800,ls:3,a:'middle'})+T('CO-DRIVER STANDING BY',200,110,9,G,f,{w:600,ls:3,a:'middle'});
   o+=`<circle cx="200" cy="214" r="${60+8*Math.sin(t/400)}" fill="none" stroke="${RY.amb}" stroke-opacity=".25"/>`;return o;}
+function pnFin(){const r=navRemain();if(!r)return '';return 'FIN '+(r.m>=1000?(r.m/1000).toFixed(1)+' KM':Math.round(r.m)+' M')+' · '+Math.max(1,Math.round(r.sec/60))+' MIN';}
 const pnRoad=()=>(PN.road||(PN.cl?PN.cl.replace('_',' '):'')).toUpperCase().slice(0,24);
 
 const RALLY_LOOKS=[
 /* 01 · the big call: arrow + grade + countdown, next calls underneath */
 {name:'PACE NOTE',anim:true,draw(s,t){const f='Michroma',fd='Oxanium';const W=RY.wht,G=RY.g;let o='';const ns=pnView();const n=ns[0];const lead=pnLead();
   o+=T(spd(),22,16,40,W,fd,{w:800,lh:40})+T('KM/H',24,58,8,G,fd,{w:700,ls:2});
-  o+=T(pnRoad(),378,20,9,G,fd,{w:700,ls:2,a:'end'})+T(PN.ok?'STAGE LIVE':'',378,34,8,PN.ok?RY.grn:G,fd,{w:700,ls:3,a:'end'});
+  o+=T(pnRoad(),378,20,9,G,fd,{w:700,ls:2,a:'end'})+T(NAV.on?pnFin():PN.ok?'STAGE LIVE':'',378,34,8,NAV.on?RY.amb:PN.ok?RY.grn:G,fd,{w:700,ls:3,a:'end'});
   if(!PN.ok)return o+pnIdle(fd,t);
   if(!n||n.d>Math.max(lead*1.6,300)){const far=n?Math.round(n.d):PN.end!=null?Math.round(PN.end-pnMoved()):null;
     const p=0.5+0.5*Math.sin(t/300);o+=T('FLAT',200,104,92,RY.grn,f,{w:800,a:'middle',lh:92});
@@ -1990,7 +2085,7 @@ const RALLY_LOOKS=[
   const c=pnCol(n);const blink=n.caution&&Math.floor(t/220)%2===0;
   o+=`<g opacity="${blink?0.45:1}">`+pnArrow(n,112,170,170,c,15)+`</g>`;
   const big=pnBig(n);o+=T(big,294,82,big.length>1?92:150,c,f,{w:800,a:'middle',lh:150});
-  o+=T(n.kind==='rb'?(n.dir==='S'?'STRAIGHT OVER':'EXIT '+(n.dir==='L'?'LEFT':'RIGHT')):n.kind==='hp'?'HAIRPIN':n.kind==='sq'?'SQUARE':n.kind==='kink'?'KINK':pnMod(n)||(n.dir==='L'?'LEFT':'RIGHT'),294,236,12,W,fd,{w:800,ls:3,a:'middle'});
+  o+=T(n.kind==='rb'?(NAV.on&&n.exit?(NAV_ORD[n.exit]||n.exit).toUpperCase()+' EXIT':n.dir==='S'?'STRAIGHT OVER':'EXIT '+(n.dir==='L'?'LEFT':'RIGHT')):n.kind==='keep'?'KEEP '+(n.dir==='L'?'LEFT':'RIGHT'):n.kind==='turn'?'TURN '+(n.dir==='L'?'LEFT':'RIGHT')+(n.street?' · '+String(n.street).toUpperCase().slice(0,16):''):n.jn?'JUNCTION · '+(n.kind==='sq'?'SQUARE':n.kind==='hp'?'HAIRPIN':pnMod(n)||(n.dir==='L'?'LEFT':'RIGHT')):n.kind==='hp'?'HAIRPIN':n.kind==='sq'?'SQUARE':n.kind==='kink'?'KINK':pnMod(n)||(n.dir==='L'?'LEFT':'RIGHT'),294,236,12,W,fd,{w:800,ls:3,a:'middle'});
   o+=T((n.caution?'BRAKE · ':'')+'ENTRY ≤ '+Math.round(n.vC/5)*5,294,256,10,n.caution?RY.red:G,fd,{w:700,ls:2,a:'middle'});
   /* countdown bar */
   const dd=Math.max(0,n.d),fr=Math.max(0,Math.min(1,dd/lead));o+=`<rect x="24" y="288" width="352" height="8" rx="4" fill="${RY.dk}"/><rect x="24" y="288" width="${(352*fr).toFixed(1)}" height="8" rx="4" fill="${c}"/>`;
@@ -2019,7 +2114,7 @@ const RALLY_LOOKS=[
   o+=`<rect x="0" y="0" width="400" height="44" fill="#000"/>`+T(spd(),20,6,32,W,f,{w:800,lh:32})+T('KM/H',78,22,8,G,f,{w:700,ls:2});
   const n=ns[0];if(n){const c=pnCol(n);o+=T(pnShort(n)+(n.mods.length?' '+n.mods[0]:''),380,6,18,c,f,{w:800,ls:1,a:'end'})+T(Math.max(0,Math.round(n.d))+' M',380,28,10,G,f,{w:700,ls:2,a:'end'});}
   else o+=T('FLAT',380,8,18,RY.grn,f,{w:800,ls:2,a:'end'});
-  o+=T(pnRoad(),200,346,8,G,f,{w:700,ls:2,a:'middle'});return o;}},
+  o+=T(NAV.on?pnFin()+' · '+pnRoad():pnRoad(),200,346,8,NAV.on?RY.amb:G,f,{w:700,ls:2,a:'middle'});return o;}},
 
 /* 03 · the co-driver's book: the next notes, counting down, phosphor terminal */
 {name:'NOTE ROLL',anim:true,draw(s,t){const f='ShareTech';const P1='#3DF58C',P2='#1f7a47',W=RY.wht;let o='';const ns=pnView();const lead=pnLead();
@@ -2029,25 +2124,25 @@ const RALLY_LOOKS=[
   else ns.slice(0,6).forEach((n,i)=>{const y=46+i*46;const hot=i===0&&n.d<lead;const c=n.caution?RY.red:hot?'#000':i===0?P1:i<3?P1:P2;
     if(hot)o+=`<rect x="14" y="${y-2}" width="372" height="40" fill="${n.caution?'#2a0505':P1}"/>`;
     o+=T(Math.max(0,Math.round(n.d)),78,y+6,22,c,f,{a:'end'})+pnArrow(n,108,y+18,30,c,3.5);
-    let txt=pnShort(n).replace(' ','');if(n.kind==='rb')txt='RB '+(n.dir==='S'?'STRAIGHT':n.dir==='L'?'LEFT':'RIGHT');
+    let txt=pnShort(n).replace(' ','');if(n.kind==='rb')txt=NAV.on&&n.exit?'RB EXIT '+n.exit:'RB '+(n.dir==='S'?'STRAIGHT':n.dir==='L'?'LEFT':'RIGHT');if(n.kind==='keep'||n.kind==='turn')txt=pnShort(n);
     o+=T(txt,130,y+3,26,c,f)+T(n.kind==='n'?n.mods.join(' '):'',134+txt.length*13,y+12,12,c,f);
     const lk=n.gap!=null&&ns[i+1]?pnLinkTxt(n.gap):'';if(lk)o+=T('› '+lk,380,y+10,14,c,f,{a:'end'});});
   for(let y=36;y<360;y+=3)o+=`<line x1="0" y1="${y}" x2="400" y2="${y}" stroke="#000" stroke-opacity=".28"/>`;
-  o+=T(pnRoad(),20,340,11,P2,f,{ls:2});return o;}},
+  o+=T(NAV.on?pnFin():pnRoad(),20,340,11,NAV.on?P1:P2,f,{ls:2});return o;}},
 
 /* 04 · roadside chevron board: more chevrons = tighter, they sweep faster the closer you get */
 {name:'CHEVRONS',anim:true,draw(s,t){const f='Saira',fd='Oxanium';const W=RY.wht,G=RY.g;let o='';const ns=pnView();const n=ns[0];const lead=pnLead();
-  o+=T(spd(),22,14,38,W,fd,{w:800,lh:38})+T('KM/H',24,54,8,G,fd,{w:700,ls:2})+T(pnRoad(),378,18,9,G,fd,{w:700,ls:2,a:'end'});
+  o+=T(spd(),22,14,38,W,fd,{w:800,lh:38})+T('KM/H',24,54,8,G,fd,{w:700,ls:2})+T(NAV.on?pnFin():pnRoad(),378,18,9,NAV.on?RY.amb:G,fd,{w:700,ls:2,a:'end'});
   if(!PN.ok)return o+pnIdle(fd,t);
   if(!n||n.d>Math.max(lead*1.6,300)){o+=T('FLAT OUT',200,140,56,RY.grn,f,{w:800,a:'middle',lh:56})+T(n?'NEXT '+pnShort(n)+' · '+Math.round(n.d)+' M':'NOTHING AHEAD',200,214,14,W,fd,{w:700,ls:2,a:'middle'});return o;}
-  const c=pnCol(n);const sev=pnSev(n);const cnt=n.kind==='rb'?0:n.kind==='hp'?5:n.kind==='sq'?4:n.kind==='kink'?1:sev>=6?1:sev>=4?2:sev>=3?3:4;const sg=n.dir==='L'?-1:1;
+  const c=pnCol(n);const sev=pnSev(n);const cnt=n.kind==='rb'?0:n.kind==='keep'?1:n.kind==='turn'?3:n.kind==='hp'?5:n.kind==='sq'?4:n.kind==='kink'?1:sev>=6?1:sev>=4?2:sev>=3?3:4;const sg=n.dir==='L'?-1:1;
   const near=Math.max(0,Math.min(1,1-n.d/lead));const per=Math.max(90,420-near*330);const lit=Math.floor(t/per)%(cnt+1);
   o+=`<rect x="14" y="78" width="372" height="120" rx="8" fill="${n.caution&&Math.floor(t/200)%2?'#300':'#0b0b0b'}" stroke="${c}" stroke-width="2"/>`;
   if(n.kind==='rb'){o+=pnArrow(n,200,138,96,c,10);}
   else{const w=Math.min(64,330/cnt),x0=200-w*cnt/2;for(let i=0;i<cnt;i++){const k=sg>0?i:cnt-1-i;const x=x0+w*k+w/2;const on=i<lit||lit===cnt;
     o+=`<path d="M${x-sg*w*0.28} 98L${x+sg*w*0.26} 138L${x-sg*w*0.28} 178" fill="none" stroke="${c}" stroke-width="${Math.min(18,w*0.32)}" stroke-linejoin="miter" opacity="${on?1:0.22}"/>`;}}
   const big=pnBig(n);o+=T((n.dir==='L'?'L':n.dir==='R'?'R':'')+(n.kind==='rb'?' RB':big),200,208,52,c,f,{w:800,a:'middle',lh:52});
-  o+=T(n.kind==='n'?pnMod(n):n.kind==='hp'?'HAIRPIN':n.kind==='sq'?'SQUARE':n.kind==='kink'?'KINK':'ROUNDABOUT',200,266,11,W,fd,{w:800,ls:3,a:'middle'});
+  o+=T(n.kind==='keep'?'KEEP':n.kind==='turn'?'TURN':n.jn?'JUNCTION':n.kind==='n'?pnMod(n):n.kind==='hp'?'HAIRPIN':n.kind==='sq'?'SQUARE':n.kind==='kink'?'KINK':'ROUNDABOUT',200,266,11,W,fd,{w:800,ls:3,a:'middle'});
   /* speed vs the speed the corner wants */
   const mx=Math.max(140,A.spd+10),xs=v=>24+Math.min(1,v/mx)*352;o+=`<rect x="24" y="300" width="352" height="10" fill="${RY.dk}"/><rect x="24" y="300" width="${(xs(n.vC)-24).toFixed(1)}" height="10" fill="${c}" opacity=".35"/>`;
   o+=`<path d="M${xs(A.spd).toFixed(1)} 294v22" stroke="${A.spd>n.vC+15?RY.red:W}" stroke-width="4"/>`+T('ENTRY '+Math.round(n.vC/5)*5,24,320,9,G,fd,{w:700,ls:2})+T(Math.max(0,Math.round(n.d))+' M',376,316,16,c,fd,{w:800,a:'end'});
@@ -2063,32 +2158,45 @@ setInterval(()=>{try{pnTick();}catch(e){}},250);
 /* demo stage: drives a real stretch of Sharjah road from the built-in map, slowing for each corner like a driver would */
 const RD={on:false,timer:null,pts:null,cum:null,prof:null,s:0,v:0,tries:0};
 function rdStop(){RD.on=false;clearInterval(RD.timer);RD.timer=null;loc.time=0;flash('DEMO OFF');}
-function rdStart(){const S=[25.3460,55.4210];RD.on=true;RD.tries=0;flash('LOADING DEMO STAGE…');
+const RD_DEST=[25.3248,55.3872];
+function rdStart(nav){const S=[25.3460,55.4210];RD.on=true;RD.tries=0;RD.nav=!!nav;RD.routing=false;flash(nav?'DEMO NAV · ROUTING…':'LOADING DEMO STAGE…');
   onLoc(S[0],S[1],0,0,true,4,Date.now(),'gps');
   RD.timer=setInterval(()=>{if(!RD.pts){RD.tries++;onLoc(S[0],S[1],0,0,true,4,Date.now(),'gps');offlineRoads(S[0],S[1]);
+      if(RD.nav&&OFF.idx){if(RD.routing)return;RD.routing=true;loc.bearing=0;navGo(RD_DEST,'AL MAJAZ (DEMO)').then(()=>{RD.routing=false;if(!NAV.on){rdStop();return;}
+          const pr={i:0,s:0,p:NAV.pts[0]};const wk=navWalk(pr,NAV.total);const res=pnCorners(wk,NAV.pts[0][0],NAV.pts[0][1]);RD.pts=NAV.pts;RD.cum=NAV.cum;const L=NAV.total;RD.prof=[];
+          for(let s=0;s<=L;s+=5){let v=80/3.6;for(const n of res.notes){const vc=Math.max(22,n.vC-5)/3.6;if(s>=n.ent&&s<=n.ex)v=Math.min(v,vc);else if(s<n.ent)v=Math.min(v,Math.sqrt(vc*vc+2*2.8*(n.ent-s)));}RD.prof.push(v);}RD.s=0;RD.v=0;});return;}
       if(roads&&roads.ways&&roads.ways.length&&!OFF.pending.size){pnIndex(roads);const st=pnStart(roads,S[0],S[1],0);if(!st){rdStop();say('Demo: no road at the start');return;}
         const wk=pnWalk(st,6000);const res=pnCorners(wk,st.p[0],st.p[1]);RD.pts=wk.pts;RD.cum=[0];for(let i=1;i<wk.pts.length;i++)RD.cum.push(RD.cum[i-1]+Geo.dist(wk.pts[i-1][0],wk.pts[i-1][1],wk.pts[i][0],wk.pts[i][1]));
         const L=RD.cum[RD.cum.length-1];RD.prof=[];for(let s=0;s<=L;s+=5){let v=88/3.6;for(const n of res.notes){const vc=Math.max(25,n.vC-5)/3.6;if(s>=n.ent&&s<=n.ex)v=Math.min(v,vc);else if(s<n.ent)v=Math.min(v,Math.sqrt(vc*vc+2*2.8*(n.ent-s)));}RD.prof.push(v);}
         RD.s=0;RD.v=0;flash('DEMO STAGE · '+(st.w.name||'SHARJAH').toUpperCase());}
       else if(RD.tries>20){rdStop();say('Demo: map tiles did not load');}return;}
     const L=RD.cum[RD.cum.length-1];const tgt=RD.prof[Math.min(RD.prof.length-1,Math.floor(RD.s/5))];RD.v=Math.min(tgt,RD.v+3.2);if(tgt<RD.v)RD.v=Math.max(tgt,RD.v-6);RD.s+=RD.v;
-    if(RD.s>=L-30){RD.pts=null;RD.tries=0;return;}
+    if(RD.s>=L-10){if(RD.nav){rdStop();return;}RD.pts=null;RD.tries=0;return;}
     let i=1;while(i<RD.cum.length-1&&RD.cum[i]<RD.s)i++;const a=RD.pts[i-1],b=RD.pts[i];const f=(RD.s-RD.cum[i-1])/Math.max(0.01,RD.cum[i]-RD.cum[i-1]);
     const p=[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];onLoc(p[0],p[1],RD.v,Geo.bearing(a[0],a[1],b[0],b[1]),true,4,Date.now(),'gps');},1000);}
-window.rallyDemo=()=>{if(RD.on)rdStop();else rdStart();closeMenu();};
+window.rallyDemo=nav=>{if(RD.on)rdStop();else rdStart(nav);closeMenu();};
 window.pnTest=()=>{pnSay('left 4 tightens, 100, right 2, into hairpin left');};
 window.pnSet=(k,v)=>{settings[k]=v;pnSave();renderMenu();};
 const _renderMenu=renderMenu;
 renderMenu=function(){_renderMenu();const h1=menu.querySelector('h1');if(h1&&h1.firstChild)h1.firstChild.textContent='RALLY MENU · co-driver + cams';
   const leads=[5,7,9,11];const nl=leads[(leads.indexOf(settings.pnLead)+1)%leads.length]||7;
-  const h=`<h2>CO-DRIVER · pace notes from the built-in UAE map</h2><div class="row"><button class="${settings.pnVoice?'wht':''}" onclick="pnSet('pnVoice',${!settings.pnVoice})">CALLS ${settings.pnVoice?'ON':'OFF'}</button><button onclick="pnSet('pnLead',${nl})">CALL ${settings.pnLead}s EARLY</button><button onclick="pnSet('pnDist',${!settings.pnDist})">DISTANCES ${settings.pnDist?'ON':'OFF'}</button><button onclick="pnTest()">TEST VOICE</button><button class="${RD.on?'red':'amb'}" onclick="rallyDemo()">${RD.on?'STOP DEMO':'DEMO STAGE'}</button></div>
+  const h=`<h2>CO-DRIVER · pace notes from the built-in UAE map</h2><div class="row"><button class="${settings.pnVoice?'wht':''}" onclick="pnSet('pnVoice',${!settings.pnVoice})">CALLS ${settings.pnVoice?'ON':'OFF'}</button><button onclick="pnSet('pnLead',${nl})">CALL ${settings.pnLead}s EARLY</button><button onclick="pnSet('pnDist',${!settings.pnDist})">DISTANCES ${settings.pnDist?'ON':'OFF'}</button><button onclick="pnTest()">TEST VOICE</button><button class="${RD.on?'red':'amb'}" onclick="rallyDemo()">${RD.on?'STOP DEMO':'DEMO STAGE'}</button>${RD.on?'':'<button class="amb" onclick="rallyDemo(true)">DEMO NAV</button>'}</div>
   <p>Grades: 6 fastest → 1 tightest · SQ square · HP hairpin · K kink · RB roundabout (assumes straight over). Links: INTO &lt;20 m · AND &lt;45 m · else the distance. ENTRY = a safe-ish entry speed for that radius. At a real fork the notes past it follow the bigger / same-name road and the call says "if you stay on this road". Calls need speed above 10 km/h.${PN.ok?'':' · now: '+PN.why}</p>`;
-  if(h1)h1.insertAdjacentHTML('afterend',h);};
+  const esc=x=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+  let nv=`<h2>NAVIGATE · the co-driver calls your route</h2>`;
+  if(NAV.on){const r=navRemain();nv+=`<p style="color:#FFB224">TO ${esc(NAV.name.split(',')[0].toUpperCase())} · ${r?(r.m/1000).toFixed(1)+' KM · '+Math.max(1,Math.round(r.sec/60))+' MIN':''}</p><div class="row"><button class="red" onclick="navStop()">STOP ROUTE</button></div>`;}
+  nv+=`<div class="row"><input id="navq" value="${esc(NAV.q)}" placeholder="place name, or 25.3248, 55.3872, or a maps link" style="flex:1;min-width:200px;background:#000;color:#fff;border:1px solid #3DF58C;font:14px 'ShareTech',monospace;padding:8px" onkeydown="if(event.key==='Enter')navSearch(this.value)"><button class="wht" onclick="navSearch(document.getElementById('navq').value)">GO</button></div>`;
+  if(NAV.msg)nv+=`<p style="color:#FFB224">${esc(NAV.msg)}</p>`;
+  NAV.results.forEach((r,i)=>{nv+=`<div class="row" style="margin:4px 0"><button style="text-align:left;width:100%" onclick="navPick(${i})">${esc(r.name.slice(0,70))}${loc.time?' · '+(Geo.dist(loc.lat,loc.lon,r.lat,r.lon)/1000).toFixed(1)+' km':''}</button></div>`;});
+  nv+=`<div class="row">`+['home','work'].map(k=>(NAV.saved[k]?`<button class="amb" onclick="navSaved('${k}')">GO ${k.toUpperCase()}</button>`:'')+`<button onclick="navSave('${k}')">SET ${k.toUpperCase()} = HERE</button>`).join('')+`</div>`;
+  if(NAV.recent.length)nv+=`<p>RECENT</p>`+NAV.recent.map((r,i)=>`<div class="row" style="margin:3px 0"><button style="text-align:left;width:100%" onclick="navPick(${100+i})">${esc(r.name.slice(0,60))}</button></div>`).join('');
+  nv+=`<p>Routes run on the built-in UAE map, so they work with no signal. Place-name search needs internet; coordinates and long Google Maps links work offline. Leave the route by 45 m and it reroutes.</p>`;
+  if(h1)h1.insertAdjacentHTML('afterend',nv+h);};
 window.renderMenu=renderMenu;
 
 /* ============================================================ go */
 applyDim();tick();setInterval(()=>{window.__tk=Date.now();tick();},1000);requestAnimationFrame(render);
-(function(){const b=document.getElementById('boot');const lines=['RALLY  v1.0','','GPS ........ '+(loc.anyAt?'OK':'WAIT'),'NOTES ...... LIVE','CAMS ....... '+cams.length,'FLASH ZONES  '+flashes.length,'ROADS ...... '+(roads?'CACHED':'NONE'),'FACES ...... '+LOOKS.length,'ALERTS ..... '+(settings.sound?'SND ':'')+(settings.haptic?'HAP ':'')+(settings.voice?'VOX':''),'','READY'];let i=0;const iv=setInterval(()=>{b.textContent+=lines[i]+'\n';i++;if(i>=lines.length){clearInterval(iv);setTimeout(()=>b.style.display='none',450);}},150);b.addEventListener('pointerdown',()=>{clearInterval(iv);b.style.display='none';});})();
+(function(){const b=document.getElementById('boot');const lines=['RALLY  v1.1','','GPS ........ '+(loc.anyAt?'OK':'WAIT'),'NOTES ...... LIVE','CAMS ....... '+cams.length,'FLASH ZONES  '+flashes.length,'ROADS ...... '+(roads?'CACHED':'NONE'),'FACES ...... '+LOOKS.length,'ALERTS ..... '+(settings.sound?'SND ':'')+(settings.haptic?'HAP ':'')+(settings.voice?'VOX':''),'','READY'];let i=0;const iv=setInterval(()=>{b.textContent+=lines[i]+'\n';i++;if(i>=lines.length){clearInterval(iv);setTimeout(()=>b.style.display='none',450);}},150);b.addEventListener('pointerdown',()=>{clearInterval(iv);b.style.display='none';});})();
 if(!window.NO_BUNDLE){loadScript('../radar/data/cams.js');loadScript('../radar/data/emirates.js');loadScript('../radar/data/roads/index.js');}
 setTimeout(()=>{if(cams.length===0||Date.now()-settings.osmPull>30*24*3600*1000)refreshCams(true);},8000);
 </script>
