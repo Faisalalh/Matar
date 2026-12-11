@@ -189,7 +189,7 @@ function webLoc(p){const c=p.coords,t=p.timestamp||Date.now();let v=c.speed;
 let geoWatch=null;function geoStart(){if(!navigator.geolocation)return;try{if(geoWatch!=null)navigator.geolocation.clearWatch(geoWatch);geoWatch=navigator.geolocation.watchPosition(p=>{loc.geoErr=0;webLoc(p);},e=>{loc.geoErr=e&&e.code||2;},{enableHighAccuracy:true,maximumAge:0,timeout:15000});}catch(e){}}
 geoStart();
 const bootT=Date.now();
-const APPV='1.1';const WEBAPP=!window.Native&&/^https?:$/.test(location.protocol);
+const APPV='1.2';const WEBAPP=!window.Native&&/^https?:$/.test(location.protocol);
 if(WEBAPP){
   if('serviceWorker' in navigator)try{navigator.serviceWorker.register('sw.js');}catch(e){}
   let wl=null;const wake=async()=>{try{if(navigator.wakeLock&&document.visibilityState==='visible'&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null;});}}catch(e){}};
@@ -1913,7 +1913,7 @@ function pnSpeak(n){if(n.kind==='rb')return NAV.on&&n.exit?'roundabout, '+(NAV_O
 function pnLink(gap){return gap==null?'':gap<20?'into':gap<45?'and':String(pnDistCall(gap));}
 /* main: called 4x a second */
 function pnTick(){const now=Date.now();const fresh=now-loc.time<5000;
-  if(!fresh){PN.ok=false;PN.why=NAV.on?'ROUTE SET · WAITING FOR GPS':'WAITING FOR GPS';PN.notes=[];return;}
+  if(!fresh){PN.ok=false;PN.why=loc.geoErr===1?'LOCATION BLOCKED · ALLOW IT THEN TAP':loc.geoErr===3?'GPS SLOW · RETRYING':loc.geoErr===2?'NO GPS SIGNAL · RETRYING':!navigator.geolocation?'THIS BROWSER HAS NO GPS':(NAV.on?'ROUTE SET · WAITING FOR GPS':'WAITING FOR GPS');PN.notes=[];return;}
   if(NAV.busy&&!NAV.pts){PN.ok=false;PN.why=NAV.msg||'ROUTING';PN.notes=[];return;}
   const navOn=NAV.on&&NAV.pts;
   if(!navOn&&(!roads||!roads.ways||!roads.ways.length)){PN.ok=false;PN.why=OFF.pending&&OFF.pending.size?'LOADING STAGE MAP':'NO ROAD MAP HERE';PN.notes=[];return;}
@@ -2194,9 +2194,15 @@ renderMenu=function(){_renderMenu();const h1=menu.querySelector('h1');if(h1&&h1.
   if(h1)h1.insertAdjacentHTML('afterend',nv+h);};
 window.renderMenu=renderMenu;
 
+/* GPS keeps itself alive: restart the watch on any tap, when the app comes back to the front (iPhone kills it in the background), and after an error */
+document.addEventListener('pointerdown',()=>{if(Date.now()-loc.time>5000)geoStart();},true);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')geoStart();});
+setInterval(()=>{if(RD.on)return;const quiet=Date.now()-loc.time;if((loc.geoErr&&loc.geoErr!==1&&quiet>8000)||quiet>30000){loc.geoErr=0;geoStart();}},8000);
+try{if(navigator.permissions)navigator.permissions.query({name:'geolocation'}).then(r=>{const f=()=>{if(r.state==='denied')loc.geoErr=1;else if(loc.geoErr===1){loc.geoErr=0;geoStart();}};f();r.onchange=f;}).catch(()=>{});}catch(e){}
+
 /* ============================================================ go */
 applyDim();tick();setInterval(()=>{window.__tk=Date.now();tick();},1000);requestAnimationFrame(render);
-(function(){const b=document.getElementById('boot');const lines=['RALLY  v1.1','','GPS ........ '+(loc.anyAt?'OK':'WAIT'),'NOTES ...... LIVE','CAMS ....... '+cams.length,'FLASH ZONES  '+flashes.length,'ROADS ...... '+(roads?'CACHED':'NONE'),'FACES ...... '+LOOKS.length,'ALERTS ..... '+(settings.sound?'SND ':'')+(settings.haptic?'HAP ':'')+(settings.voice?'VOX':''),'','READY'];let i=0;const iv=setInterval(()=>{b.textContent+=lines[i]+'\n';i++;if(i>=lines.length){clearInterval(iv);setTimeout(()=>b.style.display='none',450);}},150);b.addEventListener('pointerdown',()=>{clearInterval(iv);b.style.display='none';});})();
+(function(){const b=document.getElementById('boot');const lines=['RALLY  v1.2','','GPS ........ '+(loc.anyAt?'OK':'WAIT'),'NOTES ...... LIVE','CAMS ....... '+cams.length,'FLASH ZONES  '+flashes.length,'ROADS ...... '+(roads?'CACHED':'NONE'),'FACES ...... '+LOOKS.length,'ALERTS ..... '+(settings.sound?'SND ':'')+(settings.haptic?'HAP ':'')+(settings.voice?'VOX':''),'','READY'];let i=0;const iv=setInterval(()=>{b.textContent+=lines[i]+'\n';i++;if(i>=lines.length){clearInterval(iv);setTimeout(()=>b.style.display='none',450);}},150);b.addEventListener('pointerdown',()=>{clearInterval(iv);b.style.display='none';});})();
 if(!window.NO_BUNDLE){loadScript('../radar/data/cams.js');loadScript('../radar/data/emirates.js');loadScript('../radar/data/roads/index.js');}
 setTimeout(()=>{if(cams.length===0||Date.now()-settings.osmPull>30*24*3600*1000)refreshCams(true);},8000);
 </script>
